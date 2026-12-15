@@ -12,14 +12,15 @@ on:
         options:
           - auto
           - Minecraft
-          - Fortnite
-          - Roblox
-          - Valorant
-          - Counter-Strike 2
-          - EA Sports FC
+      reteste:
+        description: "Permitir repetir episódio apenas para homologação"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: gerar-video
@@ -31,6 +32,7 @@ jobs:
     timeout-minutes: 45
     env:
       GAME: ${{ inputs.game }}
+      RETEST: ${{ inputs.reteste }}
       LLM_MODEL: qwen3:4b-instruct
       VOICE: pm_alex
       OLLAMA_NO_CLOUD: "1"
@@ -41,6 +43,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Restaurar historico dos testes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pixel-history"
+          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow gerar-video.yml --branch "$GITHUB_REF_NAME" --status success --limit 10 --json databaseId --jq '.[].databaseId')
+          restored=false
+          for id in $runs; do
+            if gh run download "$id" --repo "$GITHUB_REPOSITORY" --name historico-pixel --dir "$RUNNER_TEMP/pixel-history"; then
+              if test -s "$RUNNER_TEMP/pixel-history/historico.json"; then
+                cp "$RUNNER_TEMP/pixel-history/historico.json" historico.json
+                restored=true
+                break
+              fi
+            fi
+          done
+          if [ "$restored" = false ]; then
+            echo "Historico anterior nao localizado; primeira execucao ou artefato expirado."
+          fi
 
       - name: Instalar FFmpeg e dependencias
         run: |
@@ -107,6 +130,14 @@ jobs:
             out/miniatura.jpg
             out/metadata.json
             out/legenda.txt
+            out/creditos.txt
           if-no-files-found: error
           retention-days: 7
 
+      - name: Guardar historico
+        uses: actions/upload-artifact@v4
+        with:
+          name: historico-pixel
+          path: historico.json
+          if-no-files-found: error
+          retention-days: 30
